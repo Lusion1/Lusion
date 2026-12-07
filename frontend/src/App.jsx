@@ -2117,7 +2117,15 @@ export default function App() {
                                 const countB = sB ? Number(sB.total_matches || 0) : 0;
                                 return countB - countA;
                             });
-                            return sortedList.map(p => <option key={p.id} value={p.name} />);
+                            // 최근 4개월 무기록 멤버는 하단으로
+                            const cutoff = new Date();
+                            cutoff.setMonth(cutoff.getMonth() - 4);
+                            const act = [], inact = [];
+                            for (const p of sortedList) {
+                                const lp = p.last_played ? new Date(p.last_played) : null;
+                                (lp && lp >= cutoff ? act : inact).push(p);
+                            }
+                            return [...act, ...inact].map(p => <option key={p.id} value={p.name} />);
                         })()}
                     </datalist>
                 </div>
