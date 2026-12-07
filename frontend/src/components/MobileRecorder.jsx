@@ -183,6 +183,15 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
     // ===== Step 1: 자리 배정 =====
     const renderSetup = () => {
         const registeredNames = new Set(players.map(p => p.name));
+        // 이름 제안 목록: 최근 4개월 내 기록 있는 멤버 먼저, 무기록 멤버는 하단
+        const cutoff = new Date();
+        cutoff.setMonth(cutoff.getMonth() - 4);
+        const activeP = [], inactiveP = [];
+        for (const p of players) {
+            const lp = p.last_played ? new Date(p.last_played) : null;
+            (lp && lp >= cutoff ? activeP : inactiveP).push(p);
+        }
+        const suggestPlayers = [...activeP, ...inactiveP];
         const allFilled = seats.every(s => s.name);
         const duplicates = new Set(seats.map(s => s.name).filter(Boolean)).size !== seats.filter(Boolean).filter(s => s.name).length;
         const invalidNames = seats.filter(s => s.name && !registeredNames.has(s.name)).map(s => s.name);
@@ -197,7 +206,7 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
                     <label className="text-sm font-bold text-slate-700">자리 배정 <span className="text-[10px] font-normal text-slate-400">(이름 일부만 타이핑하면 자동 필터)</span></label>
                     {/* 검색형 입력: 타이핑하면 아래 목록이 자동 필터됨 (datalist) */}
                     <datalist id="mr-player-list">
-                        {players.map(p => <option key={p.id} value={p.name} />)}
+                        {suggestPlayers.map(p => <option key={p.id} value={p.name} />)}
                     </datalist>
                     <div className="grid grid-cols-2 gap-3 mt-2">
                         {seats.map((s, idx) => (
@@ -280,7 +289,11 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
                 yaku_list: (winnerWind && pendingRiichi[WIND_TO_FIELD[winnerWind]]) ? ['riichi'] : [],
                 yaku_text: '',
                 riichi_e: pendingRiichi.e, riichi_s: pendingRiichi.s, riichi_w: pendingRiichi.w, riichi_n: pendingRiichi.n,
-                tenpai_e: false, tenpai_s: false, tenpai_w: false, tenpai_n: false,
+                // 유국 모달: 리치 선언 자리는 텐파이 자동 체크 (리치 = 텐파이 확정)
+                tenpai_e: !winnerWind && pendingRiichi.e,
+                tenpai_s: !winnerWind && pendingRiichi.s,
+                tenpai_w: !winnerWind && pendingRiichi.w,
+                tenpai_n: !winnerWind && pendingRiichi.n,
                 nagashi_e: false, nagashi_s: false, nagashi_w: false, nagashi_n: false,
                 // 손패 형태(멘젠/후로) 초기값:
                 //   리치 자리는 후로 불가(=멘젠 한정 役)이므로 자동 멘젠(false)
@@ -830,6 +843,17 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
             alert('쯔모 또는 론을 선택해주세요.');
             return;
         }
+        // 유국: 리치 선언 자리는 반드시 텐파이여야 함 (최종 검증 — 수정 모드 포함)
+        if (d.win_type === 'draw') {
+            const badSeats = ['동','남','서','북'].filter(w =>
+                d['riichi_' + WIND_TO_FIELD[w]] && !d['tenpai_' + WIND_TO_FIELD[w]]
+            );
+            if (badSeats.length > 0) {
+                const names = badSeats.map(w => `${seats.find(s => s.wind === w)?.name || w}(${w})`).join(', ');
+                alert(`⚠ 리치 선언자는 반드시 텐파이여야 합니다.\n문제 자리: ${names}\n\n텐파이를 체크하거나, 리치가 잘못 기록된 거라면 리치를 해제해주세요.`);
+                return;
+            }
+        }
         if (d.win_type === 'ron' && !d.deal_in_name) {
             alert('방총자를 선택해주세요.');
             return;
@@ -988,16 +1012,26 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
                         {isDraw ? (
                             <div className="space-y-3">
                                 <div>
-                                    <div className="text-sm font-bold text-slate-700 mb-2">텐파이 (체크 = 텐파이)</div>
+                                    <div className="text-sm font-bold text-slate-700 mb-2">텐파이 (체크 = 텐파이) <span className="text-[10px] font-normal text-amber-600">리치 자리는 자동 체크·해제 불가</span></div>
                                     <div className="grid grid-cols-2 gap-2">
                                         {['동','남','서','북'].map(w => {
                                             const seat = seats.find(s => s.wind === w);
                                             const field = 'tenpai_' + WIND_TO_FIELD[w];
+                                            const riichiField = 'riichi_' + WIND_TO_FIELD[w];
+                                            const isRiichiSeat = !!d[riichiField];
                                             return (
                                                 <label key={w} className={'p-3 rounded-lg border-2 flex items-center gap-2 ' + (d[field] ? 'border-green-400 bg-green-50' : 'border-slate-200 bg-white')}>
-                                                    <input type="checkbox" checked={!!d[field]} onChange={e => updateDraft({ [field]: e.target.checked })} />
+                                                    <input type="checkbox" checked={!!d[field]} onChange={e => {
+                                                        // 리치 선언자의 텐파이 해제 시도 차단
+                                                        if (!e.target.checked && isRiichiSeat) {
+                                                            alert(`⚠ ${seat?.name || w}(${w}) 은(는) 리치 선언 자리입니다.\n리치 = 텐파이 확정이므로 텐파이를 해제할 수 없습니다.\n(리치 자체가 잘못 기록된 거라면 아래 리치 체크를 먼저 해제하세요)`);
+                                                            return;
+                                                        }
+                                                        updateDraft({ [field]: e.target.checked });
+                                                    }} />
                                                     <span className="font-bold">{w}</span>
                                                     <span className="text-xs text-slate-500 truncate">{seat?.name}</span>
+                                                    {isRiichiSeat && <span className="ml-auto px-1 py-0.5 bg-amber-500 text-white rounded text-[9px] font-bold shrink-0">R</span>}
                                                 </label>
                                             );
                                         })}
@@ -1009,9 +1043,14 @@ export default function MobileRecorder({ players, authToken, onClose, onSaved })
                                         {['동','남','서','북'].map(w => {
                                             const seat = seats.find(s => s.wind === w);
                                             const field = 'riichi_' + WIND_TO_FIELD[w];
+                                            const tenpaiField = 'tenpai_' + WIND_TO_FIELD[w];
                                             return (
                                                 <label key={w} className={'p-2 rounded-lg border-2 text-center text-sm font-bold leading-tight ' + (d[field] ? 'border-amber-500 bg-amber-100 text-amber-800' : 'border-slate-200 bg-white text-slate-600')}>
-                                                    <input type="checkbox" className="hidden" checked={!!d[field]} onChange={e => updateDraft({ [field]: e.target.checked })} />
+                                                    <input type="checkbox" className="hidden" checked={!!d[field]} onChange={e => {
+                                                        // 리치 체크 시 텐파이 자동 체크 (리치 = 텐파이 확정)
+                                                        if (e.target.checked) updateDraft({ [field]: true, [tenpaiField]: true });
+                                                        else updateDraft({ [field]: false });
+                                                    }} />
                                                     <div>{w}</div>
                                                     <div className="text-[10px] text-slate-500 truncate">{seat?.name || '-'}</div>
                                                 </label>
