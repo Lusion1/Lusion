@@ -41,7 +41,14 @@ const checkAdmin = (req, res, next) => {
 
 app.get('/api/players', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM players ORDER BY name ASC');
+    // last_played: 이름 목록 정렬용 (최근 4개월 무기록 멤버를 하단으로)
+    const result = await pool.query(`
+      SELECT p.*, TO_CHAR(MAX(mr.match_date), 'YYYY-MM-DD') AS last_played
+        FROM players p
+        LEFT JOIN match_results mr ON mr.player_name = p.name
+       GROUP BY p.id
+       ORDER BY p.name ASC
+    `);
     res.json(result.rows);
   } catch (err) { res.status(500).send(err.toString()); }
 });
@@ -511,6 +518,9 @@ app.post('/api/records', checkAuth, async (req, res) => {  // user 도 입력 �
   try {
     const { date, players, hands } = req.body;
     if (!date || !players || players.length !== 4) return res.status(400).send("Invalid input data");
+    // 점수 합계 검증 (리치봉 증발 등 계산 버그가 조용히 저장되는 것 방지)
+    const scoreSum = players.reduce((s, p) => s + (parseInt(p.score) || 0), 0);
+    if (scoreSum !== 100000) return res.status(400).send(`점수 합계가 100,000이 아닙니다 (현재 ${scoreSum.toLocaleString()}). 공탁금/점수 계산을 확인해주세요.`);
     if (hands && hands.length > 0) {
       const err = validateHands(hands, players);
       if (err) return res.status(400).send('hands 검증 실패: ' + err);
@@ -534,6 +544,9 @@ app.put('/api/records/:round', checkAuth, checkAdmin, async (req, res) => {
     const roundToEdit = parseInt(req.params.round);
     const { date, players, hands, preserveHands } = req.body;
     if (!roundToEdit || !date || !players || players.length !== 4) return res.status(400).send("Invalid input data");
+    // 점수 합계 검증
+    const scoreSumEdit = players.reduce((s, p) => s + (parseInt(p.score) || 0), 0);
+    if (scoreSumEdit !== 100000) return res.status(400).send(`점수 합계가 100,000이 아닙니다 (현재 ${scoreSumEdit.toLocaleString()}).`);
     // preserveHands=true 일 때는 hand_results 를 건드리지 않고 match_results(점수)만 업데이트
     if (!preserveHands && hands && hands.length > 0) {
       const err = validateHands(hands, players);
