@@ -26,11 +26,23 @@ const checkAuth = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     req.user = decoded;
+    // 슬라이딩 만료: 발급 후 24시간 지난 토큰으로 요청이 오면 7일짜리 새 토큰 발급
+    // → 사이트를 쓰는 한 만료 없음. 7일 이상 미접속 시에만 재로그인
+    const ageSec = Math.floor(Date.now() / 1000) - (decoded.iat || 0);
+    if (ageSec > 86400) {
+      const fresh = jwt.sign({ id: decoded.id, role: decoded.role }, JWT_SECRET, { expiresIn: '7d' });
+      res.set('x-refresh-token', fresh);
+    }
     next();
   } catch (err) {
     res.status(401).send('Invalid Token');
   }
 };
+
+// 접속 확인용 (토큰 연장 트리거) — 로그인 상태로 사이트를 열기만 해도 7일 연장됨
+app.get('/api/ping', checkAuth, (req, res) => {
+  res.json({ ok: true, id: req.user?.id, role: req.user?.role });
+});
 
 const checkAdmin = (req, res, next) => {
   if (req.user?.role !== 'admin') {
