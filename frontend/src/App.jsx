@@ -71,6 +71,28 @@ export default function App() {
     const [dailyStats, setDailyStats] = useState([]);
     const [handStats, setHandStats] = useState([]);
     const [ratings, setRatings] = useState([]); // 우마예측형 레이팅 (테스트 지표)
+    const [authExpired, setAuthExpired] = useState(false); // 토큰 만료 → 로그인 화면 자동 전환 + 안내
+
+    // === 토큰 만료 전역 감지: 어떤 요청이든 401이 오면 자동 로그아웃 → 로그인 화면 ===
+    useEffect(() => {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...args) => {
+            const res = await origFetch(...args);
+            try {
+                const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+                // 로그인 시도 자체의 401(비밀번호 오류)은 제외
+                if (res.status === 401 && url.includes('/api/') && !url.includes('/login') && localStorage.getItem('mahjong_token')) {
+                    localStorage.removeItem('mahjong_token');
+                    localStorage.removeItem('mahjong_role');
+                    setAuthToken(null);
+                    setUserRole(null);
+                    setAuthExpired(true);
+                }
+            } catch {}
+            return res;
+        };
+        return () => { window.fetch = origFetch; };
+    }, []);
     const [detailMember, setDetailMember] = useState(null);
     const [yakuStats, setYakuStats] = useState([]);
     const [players, setPlayers] = useState([]);
@@ -1924,6 +1946,7 @@ export default function App() {
                 if (data.success) {
                     setAuthToken(data.token);
                     setUserRole(data.role);
+                    setAuthExpired(false);
                     localStorage.setItem('mahjong_token', data.token);
                     localStorage.setItem('mahjong_role', data.role);
                     localStorage.setItem('mahjong_login_id', loginId);
@@ -1945,6 +1968,12 @@ export default function App() {
                     <h1 className="text-3xl font-black text-center text-slate-800 mb-6 tracking-tight flex items-center justify-center gap-2">
                         <MahjongIcon size={32} /> 마작 기록
                     </h1>
+                    {authExpired && (
+                        <div className="mb-4 px-3 py-2.5 bg-amber-50 border border-amber-300 rounded-lg text-sm text-amber-800 font-bold text-center">
+                            ⏰ 로그인이 만료되었습니다.<br />
+                            <span className="font-normal text-xs">다시 로그인해주세요. (입력 중이던 기록은 임시저장되어 있으니 걱정 마세요)</span>
+                        </div>
+                    )}
                     <form onSubmit={handleLogin} className="space-y-4">
                         <div>
                             <label className="block text-sm font-bold text-slate-700 mb-1">아이디</label>
